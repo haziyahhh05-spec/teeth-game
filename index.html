@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Happy Teeth - Head Tilt Game</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh"></script>
+
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            text-align: center;
+            background-color: #e0f7fa;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        #game-container {
+            max-width: 800px;
+            margin: auto;
+            padding: 20px;
+        }
+
+        /* Video styling - Hidden or small */
+        #input_video {
+            display: none; /* Hide raw video to focus on game */
+        }
+
+        #output_canvas {
+            width: 320px;
+            height: 240px;
+            border-radius: 15px;
+            border: 4px solid #00acc1;
+            background: #000;
+        }
+
+        /* Game Elements */
+        #food-display {
+            font-size: 80px;
+            margin: 20px 0;
+        }
+
+        #question {
+            font-size: 24px;
+            color: #00796b;
+        }
+
+        .instructions {
+            display: flex;
+            justify-content: space-around;
+            margin-top: 20px;
+        }
+
+        .lane {
+            padding: 10px;
+            border-radius: 10px;
+            width: 40%;
+            font-weight: bold;
+        }
+
+        .left-lane { background-color: #c8e6c9; color: #2e7d32; }
+        .right-lane { background-color: #ffcdd2; color: #c62828; }
+
+        #feedback {
+            font-size: 28px;
+            font-weight: bold;
+            height: 40px;
+            margin-top: 20px;
+        }
+
+        #explanation {
+            font-size: 18px;
+            color: #555;
+            margin-top: 10px;
+            padding: 10px;
+            background: white;
+            border-radius: 10px;
+            display: none;
+        }
+
+        button {
+            padding: 15px 30px;
+            font-size: 20px;
+            background: #00acc1;
+            color: white;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h1>🦷 Happy Teeth!</h1>
+    <p id="question">Is this food good for your teeth?</p>
+
+    <div class="instructions">
+        <div class="lane left-lane">⬅ Tilt Left: GOOD</div>
+        <div class="lane right-lane">Tilt Right: BAD ➡</div>
+    </div>
+
+    <video id="input_video"></video>
+    <canvas id="output_canvas"></canvas>
+
+    <div id="food-display">🍎</div>
+    <div id="feedback"></div>
+    <div id="explanation"></div>
+
+    <button id="next-btn" style="display:none;" onclick="nextQuestion()">Next Food ➡</button>
+</div>
+
+<script>
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const foodEmoji = document.getElementById('food-display');
+    const feedback = document.getElementById('feedback');
+    const explanation = document.getElementById('explanation');
+    const nextBtn = document.getElementById('next-btn');
+
+    // Game Content
+    const foods = [
+        { name: "Apple", emoji: "🍎", good: true, info: "Apples are crunchy and help clean teeth!" },
+        { name: "Candy", emoji: "🍭", good: false, info: "Sugar stays on teeth and causes cavities." },
+        { name: "Milk", emoji: "🥛", good: true, info: "Milk has calcium for strong teeth." },
+        { name: "Soda", emoji: "🥤", good: false, info: "Bubbles and sugar are bad for enamel." },
+        { name: "Cheese", emoji: "🧀", good: true, info: "Cheese helps protect your teeth!" },
+        { name: "Carrot", emoji: "🥕", good: true, info: "Carrots are healthy and crunchy!" }
+    ];
+
+    let currentIndex = 0;
+    let canAnswer = true;
+
+    // Initialize MediaPipe Face Mesh
+    const faceMesh = new FaceMesh({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+    });
+
+    faceMesh.setOptions({
+        maxNumFaces: 1,
+        refineLandmarks: true,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+    });
+
+    faceMesh.onResults(onResults);
+
+    // Camera setup
+    const camera = new Camera(videoElement, {
+        onFrame: async () => {
+            await faceMesh.send({image: videoElement});
+        },
+        width: 640,
+        height: 480
+    });
+    camera.start();
+
+    function onResults(results) {
+        // Draw the camera feed and landmarks on the small canvas
+        canvasCtx.save();
+        canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+        if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+            const landmarks = results.multiFaceLandmarks[0];
+            
+            // Detect Tilt: Index 33 is Left Eye, Index 263 is Right Eye
+            const leftEyeY = landmarks[33].y;
+            const rightEyeY = landmarks[263].y;
+            const tiltThreshold = 0.05; // Sensitivity
+
+            if (canAnswer) {
+                if (leftEyeY < rightEyeY - tiltThreshold) {
+                    checkAnswer(true); // Tilted Left
+                } else if (rightEyeY < leftEyeY - tiltThreshold) {
+                    checkAnswer(false); // Tilted Right
+                }
+            }
+            
+            // Draw face mesh for visual feedback
+            drawConnectors(canvasCtx, landmarks, FACEMESH_TESSELATION, {color: '#C0C0C070', lineWidth: 1});
+        }
+        canvasCtx.restore();
+    }
+
+    function checkAnswer(userSaysGood) {
+        const food = foods[currentIndex];
+        canAnswer = false; // Stop listening for tilts
+
+        if (userSaysGood === food.good) {
+            feedback.innerHTML = "✅ CORRECT!";
+            feedback.style.color = "green";
+        } else {
+            feedback.innerHTML = "❌ TRY AGAIN!";
+            feedback.style.color = "red";
+        }
+
+        explanation.innerText = food.info;
+        explanation.style.display = "block";
+        nextBtn.style.display = "inline-block";
+    }
+
+    function nextQuestion() {
+        currentIndex = (currentIndex + 1) % foods.length;
+        foodEmoji.innerText = foods[currentIndex].emoji;
+        feedback.innerText = "";
+        explanation.style.display = "none";
+        nextBtn.style.display = "none";
+        canAnswer = true;
+    }
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
+
+</body>
+</html>
